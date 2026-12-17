@@ -46,7 +46,6 @@ final class ConversationModel {
     var client: SynthClient?
     private var observingAttention: Task<Void, Never>?
     private var observing: Task<Void, Never>?
-
     private var submitting: Int { sessionID.flatMap { submissions[$0] } ?? 0 }
     private var stopRequested: Bool { sessionID.map(stopping.contains) ?? false }
     var anyBusy: Bool { submissions.values.contains { $0 > 0 } || activity.values.contains(where: \.busy) }
@@ -227,6 +226,7 @@ final class ConversationModel {
         connection = snapshot.connection
         (state, interactions) = (snapshot.session, snapshot.interactions)
         activity = snapshot.activity
+        releaseIdleBrowsers()
         updateWorkspaceCheckout()
         if let identifier, state?.status?.isBusy != true && submitting == 0 {
             stopping.remove(identifier)

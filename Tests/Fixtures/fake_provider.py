@@ -106,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ask_user",
                     {"question": "Which client answers?"},
                 ),
+                "release fixture browser": ("browser_release", {}),
                 "inspect fixture browser": ("browser_snapshot", {}),
                 "cancel fixture browser": ("browser_snapshot", {}),
             }.get(prompt)

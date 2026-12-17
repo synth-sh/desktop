@@ -38,6 +38,12 @@ extension ConversationModel {
         browserTabs.removeValue(forKey: sessionID)?.close()
     }
 
+    func releaseIdleBrowsers() {
+        for (id, tab) in browserTabs where activity[id]?.busy != true && tab.action == nil {
+            tab.endTurn()
+        }
+    }
+
     func closeBrowsers() {
         for tab in browserTabs.values { tab.close() }
         browserTabs.removeAll()

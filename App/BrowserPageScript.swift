@@ -104,6 +104,7 @@ enum BrowserPageScript {
     if (operation === "snapshot") return snapshot();
     if (operation === "scroll") {
         if (direction !== "up" && direction !== "down") return fail("Choose up or down.");
+        if (preview) return { x: 0.8, y: direction === "up" ? 0.25 : 0.75 };
         window.scrollBy({ top: innerHeight * (direction === "up" ? -0.85 : 0.85), behavior: "instant" });
         return ok("Scrolled. Take a fresh snapshot to see the controls in view.");
     }
@@ -115,6 +116,11 @@ enum BrowserPageScript {
         return fail("Choose files manually in the browser tab.");
     }
     element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    if (preview) {
+        const rect = element.getBoundingClientRect();
+        const midpoint = (a, b, size) => (Math.max(0, a) + Math.min(size, b)) / (2 * size);
+        return { x: midpoint(rect.left, rect.right, innerWidth), y: midpoint(rect.top, rect.bottom, innerHeight) };
+    }
     if (operation === "fill") return fill(element, text);
     element.click();
     return ok("Clicked the control. Take a new snapshot to verify the result.");

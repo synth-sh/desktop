@@ -26,6 +26,8 @@ func routesBrowserToolsToTheOptedInChatAndCancelsPendingCalls() async throws {
         #expect(try await desktop.prompt("inspect fixture browser", in: second).stopReason == "end_turn")
         #expect(probe.sessions == [second])
         #expect(await desktop.sessions[second]?.messages.contains { $0.text == "Fixture page" } == true)
+        #expect(try await desktop.prompt("release fixture browser", in: second).stopReason == "end_turn")
+        #expect(probe.released == second)
         try await verifyBrowserCancellation(probe: probe, desktop: desktop, sessionID: first)
 
         try await other.connect()
@@ -55,10 +57,15 @@ private func verifyBrowserCancellation(probe: BrowserProbe, desktop: SynthClient
 @MainActor
 private final class BrowserProbe {
     var sessions: [String] = []
+    var released: String?
     var shouldWait = false
     private(set) var didCancel = false
 
     func handle(_ request: Synth.BrowserRequest) async -> Synth.BrowserResult {
+        if request.operation == .release {
+            released = request.sessionId
+            return .init("Handed control to the user.")
+        }
         sessions.append(request.sessionId)
         #expect(request.operation == .snapshot)
         if shouldWait {

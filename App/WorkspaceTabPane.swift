@@ -35,7 +35,8 @@ struct WorkspaceTabPane: View {
                         ForEach(tabs.items) { tab in workspaceTabButton(tab).id(tab.id) }
                         if let browser {
                             tabButton(
-                                "Browser", icon: "globe", selected: browser.isSelected,
+                                "Browser", icon: browser.control == .synth ? "lock.fill" : "globe",
+                                selected: browser.isSelected,
                                 select: { browser.isSelected = true }, close: { closeBrowser?() }
                             )
                             .id(browser.id)

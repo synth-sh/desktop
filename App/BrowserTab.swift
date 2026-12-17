@@ -10,7 +10,19 @@ enum BrowserPreference {
 @Observable
 final class BrowserTab: NSObject, WKNavigationDelegate {
     let id = UUID()
-    let webView: WKWebView
+    enum Control { case ready, synth, user }
+
+    private(set) var control = Control.ready {
+        didSet { webView.inputLocked = control == .synth }
+    }
+    private(set) var cursor: CGPoint?
+    private(set) var action: Synth.BrowserRequest.Operation?
+    private var generation = UUID()
+    private var needsSnapshot = false
+    private(set) var webView: BrowserPageView
+    var zoom = 100 {
+        didSet { webView.pageZoom = CGFloat(zoom) / 100 }
+    }
     var isSelected = true
     private(set) var url: URL?
     private(set) var isLoading = false
@@ -21,12 +33,39 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
     @ObservationIgnored private let contentWorld = WKContentWorld.world(name: "Synth Browser")
     @ObservationIgnored private var closed = false
 
-    override init() {
+    private static func makeWebView() -> BrowserPageView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
+        // WebKit requires developer extras for the local inspector to appear.
+        if configuration.preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) {
+            configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        }
+        if let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari"),
+           let version = Bundle(url: safari)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            configuration.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+        }
+        return BrowserPageView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
+    }
+
+    override init() {
+        webView = Self.makeWebView()
         super.init()
         webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+    }
+
+    func clearData() {
+        guard control != .synth else { return }
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+        webView = Self.makeWebView()
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        navigation = nil
+        isLoading = false
+        error = nil
+        zoom = 100
+        syncPage()
     }
 
     static func httpURL(_ address: String?) -> URL? {
@@ -61,18 +100,85 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
 
     func close() {
         closed = true
+        generation = UUID()
         stop()
         webView.navigationDelegate = nil
     }
 
+    func takeControl() {
+        generation = UUID()
+        needsSnapshot = true
+        if control == .synth && isLoading {
+            stop()
+            error = nil
+        }
+        control = .user
+        cursor = nil
+    }
+
+    func allowSynth() {
+        control = .ready
+    }
+
+    func endTurn() {
+        guard control == .synth else { return }
+        generation = UUID()
+        cursor = nil
+        control = .ready
+    }
+
     func run(_ request: Synth.BrowserRequest) async -> Synth.BrowserResult {
+        if let rejection = validate(request) { return rejection }
+        return await performAction(request)
+    }
+
+    private var paused: Synth.BrowserResult {
+        Synth.BrowserResult(
+            "The user has control. Stop browser calls until they choose Allow Synth, then take a fresh snapshot.",
+            isError: true
+        )
+    }
+
+    private func validate(_ request: Synth.BrowserRequest) -> Synth.BrowserResult? {
+        guard control != .user else { return paused }
+        guard !closed, !Task.isCancelled, action == nil else {
+            return .init("The browser is busy or unavailable.", isError: true)
+        }
+        if request.operation == .release {
+            takeControl()
+            return .init("Handed control to the user. Wait for them to choose Allow Synth.")
+        }
+        if needsSnapshot && [.click, .fill].contains(request.operation) {
+            return .init("Control changed. Take a new browser_snapshot first.", isError: true)
+        }
+        return nil
+    }
+
+    private func performAction(_ request: Synth.BrowserRequest) async -> Synth.BrowserResult {
+        if let responder = webView.window?.firstResponder as? NSView, responder.isDescendant(of: webView) {
+            webView.window?.makeFirstResponder(nil)
+        }
+        control = .synth
+        action = request.operation
+        defer { action = nil }
+        let token = generation
         do {
-            try Task.checkCancellation()
-            if request.operation == .navigate { return try await navigate(request.arguments.url) }
-            try await waitForPage()
-            guard url != nil else { throw Failure.message("Open a page with browser_navigate first.") }
-            return try await interact(request)
+            let result: Synth.BrowserResult
+            if request.operation == .navigate {
+                cursor = nil
+                result = try await navigate(request.arguments.url)
+            } else {
+                try await waitForPage()
+                guard generation == token else { return paused }
+                guard url != nil else { throw Failure.message("Open a page with browser_navigate first.") }
+                result = try await interact(request, token: token)
+            }
+            guard generation == token else { return paused }
+            if request.operation == .snapshot && !result.isError { needsSnapshot = false }
+            return result
         } catch {
+            if generation != token { return paused }
+            if Task.isCancelled { endTurn() }
             return .init(error.localizedDescription, isError: true)
         }
     }
@@ -91,13 +197,28 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         return .init("Opened \(url.absoluteString). Use browser_snapshot to inspect it.")
     }
 
-    private func interact(_ request: Synth.BrowserRequest) async throws -> Synth.BrowserResult {
-        let arguments: [String: Any] = [
+    private func interact(_ request: Synth.BrowserRequest, token: UUID) async throws -> Synth.BrowserResult {
+        var arguments: [String: Any] = [
             "operation": request.operation.rawValue,
             "ref": request.arguments.ref ?? "",
             "text": request.arguments.text ?? "",
             "direction": request.arguments.direction ?? ""
         ]
+        if [.click, .fill, .scroll].contains(request.operation) {
+            arguments["preview"] = true
+            let preview = try await webView.callAsyncJavaScript(
+                BrowserPageScript.source, arguments: arguments, in: nil, contentWorld: contentWorld
+            ) as? [String: Any]
+            guard token == generation else { throw CancellationError() }
+            guard let horizontal = preview?["x"] as? CGFloat, let vertical = preview?["y"] as? CGFloat else {
+                return .init(preview?["content"] as? String ?? "Take a new snapshot.", isError: true)
+            }
+            cursor = CGPoint(x: horizontal, y: vertical)
+            try await Task.sleep(for: .milliseconds(300))
+            guard token == generation else { throw CancellationError() }
+        }
+        arguments["preview"] = false
+        try Task.checkCancellation()
         let result = try await webView.callAsyncJavaScript(
             BrowserPageScript.source, arguments: arguments, in: nil, contentWorld: contentWorld
         )
@@ -111,7 +232,9 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         }
         return .init(content, isError: result["isError"] as? Bool ?? false)
     }
+}
 
+extension BrowserTab {
     private func open(_ url: URL) {
         started(webView.load(URLRequest(url: url, timeoutInterval: 25)))
     }
@@ -142,10 +265,11 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let address = action.request.url else { return .cancel }
-        if action.shouldPerformDownload { return .cancel }
+
         if action.targetFrame?.isMainFrame == false,
            ["about", "blob", "data"].contains(address.scheme?.lowercased() ?? "") { return .allow }
         guard Self.httpURL(address.absoluteString) != nil else { return .cancel }
+        if action.shouldPerformDownload { return control == .synth ? .cancel : .download }
         if action.targetFrame == nil {
             started(webView.load(action.request))
             return .cancel
@@ -156,7 +280,8 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
     func webView(
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        response.canShowMIMEType ? .allow : .cancel
+        if response.canShowMIMEType { return .allow }
+        return response.isForMainFrame && control != .synth ? .download : .cancel
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -194,7 +319,9 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         self.error = error
         syncPage()
     }
+}
 
+extension BrowserTab {
     private enum Failure: LocalizedError {
         case message(String)
 
