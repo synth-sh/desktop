@@ -36,7 +36,7 @@ are in flight.
 
 When enabled, Desktop adds `browser: true` to `_meta.synth` during initialization.
 The engine routes `_synth/browser` requests to the client that started the turn.
-Each request contains `sessionId`, `operation` (navigate, snapshot, click, fill,
+Each request contains `sessionId`, `operation` (navigate, snapshot, network, click, fill,
 scroll, or release), and `arguments`. Desktop returns `content` and `isError`.
 Manual takeover interrupts pending interactions and rejects subsequent requests
 until the user allows Synth again. The agent can use `browser_release` to hand

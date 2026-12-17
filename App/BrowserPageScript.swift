@@ -101,6 +101,32 @@ enum BrowserPageScript {
         return ok("Updated the control.");
     }
 
+    if (operation === "network") {
+        const entries = [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")];
+        const rows = [];
+        const requests = [...(globalThis.synthRequests ?? [])];
+        for (const entry of entries.reverse()) {
+            let url;
+            try { url = new URL(entry.name); } catch { continue; }
+            if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+            const path = (url.origin + url.pathname).slice(0, 240);
+            const index = ["fetch", "xmlhttprequest"].includes(entry.initiatorType)
+                ? requests.findLastIndex(item => item.path === url.origin + url.pathname &&
+                    Math.abs(item.start - entry.startTime) < 50)
+                : -1;
+            const request = index < 0 ? null : requests.splice(index, 1)[0];
+            const mainStatus = entry.entryType === "navigation" ? navigationStatus : 0;
+            const observed = request ? request.status || "failed/opaque" : "unknown";
+            const status = entry.responseStatus || mainStatus || observed;
+            const bytes = entry.transferSize ? entry.transferSize + " B" : "unknown";
+            rows.push([Math.round(entry.startTime), entry.initiatorType || entry.entryType, request?.method || "-",
+                status, Math.round(entry.duration), bytes, path].join("\t"));
+            if (rows.length === 40) break;
+        }
+        return ok("Current page, newest first. WebKit may omit failed or cross-origin details.\n" +
+            "Start (ms)\tType\tMethod\tStatus\tDuration (ms)\tTransferred\tURL\n" +
+            (rows.join("\n") || "No HTTP requests recorded."));
+    }
     if (operation === "snapshot") return snapshot();
     if (operation === "scroll") {
         if (direction !== "up" && direction !== "down") return fail("Choose up or down.");

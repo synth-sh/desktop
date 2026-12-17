@@ -3,7 +3,7 @@ extension Synth {
         public static let method = "_synth/browser"
 
         public enum Operation: String, Decodable, Sendable {
-            case navigate, snapshot, click, fill, scroll, release
+            case navigate, snapshot, network, click, fill, scroll, release
         }
 
         public struct Arguments: Decodable, Sendable {

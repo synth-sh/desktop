@@ -18,6 +18,7 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
     private(set) var cursor: CGPoint?
     private(set) var action: Synth.BrowserRequest.Operation?
     private var generation = UUID()
+    private var navigationStatus = 0
     private var needsSnapshot = false
     private(set) var webView: BrowserPageView
     var zoom = 100 {
@@ -30,12 +31,13 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
     private(set) var canGoForward = false
     private(set) var error: String?
     @ObservationIgnored private var navigation: WKNavigation?
-    @ObservationIgnored private let contentWorld = WKContentWorld.world(name: "Synth Browser")
+    private static let contentWorld = WKContentWorld.world(name: "Synth Browser")
     @ObservationIgnored private var closed = false
 
     private static func makeWebView() -> BrowserPageView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        BrowserNetwork.install(in: configuration.userContentController, world: contentWorld)
         // WebKit requires developer extras for the local inspector to appear.
         if configuration.preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) {
             configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -197,18 +199,36 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         return .init("Opened \(url.absoluteString). Use browser_snapshot to inspect it.")
     }
 
+    private func runScript(_ arguments: [String: Any], token: UUID) async throws -> [String: Any]? {
+        try Task.checkCancellation()
+        guard generation == token else { throw CancellationError() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        var reply: Result<Any, any Error>?
+        webView.callAsyncJavaScript(
+            BrowserPageScript.source, arguments: arguments, in: nil, in: Self.contentWorld
+        ) { reply = $0 }
+        while generation == token {
+            try Task.checkCancellation()
+            if let reply { return try reply.get() as? [String: Any] }
+            guard ContinuousClock.now < deadline else {
+                throw Failure.message("The page script timed out. Reload the page if it is unresponsive.")
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw CancellationError()
+    }
+
     private func interact(_ request: Synth.BrowserRequest, token: UUID) async throws -> Synth.BrowserResult {
         var arguments: [String: Any] = [
             "operation": request.operation.rawValue,
+            "navigationStatus": navigationStatus,
             "ref": request.arguments.ref ?? "",
             "text": request.arguments.text ?? "",
             "direction": request.arguments.direction ?? ""
         ]
         if [.click, .fill, .scroll].contains(request.operation) {
             arguments["preview"] = true
-            let preview = try await webView.callAsyncJavaScript(
-                BrowserPageScript.source, arguments: arguments, in: nil, contentWorld: contentWorld
-            ) as? [String: Any]
+            let preview = try await runScript(arguments, token: token)
             guard token == generation else { throw CancellationError() }
             guard let horizontal = preview?["x"] as? CGFloat, let vertical = preview?["y"] as? CGFloat else {
                 return .init(preview?["content"] as? String ?? "Take a new snapshot.", isError: true)
@@ -219,18 +239,15 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         }
         arguments["preview"] = false
         try Task.checkCancellation()
-        let result = try await webView.callAsyncJavaScript(
-            BrowserPageScript.source, arguments: arguments, in: nil, contentWorld: contentWorld
-        )
-        try Task.checkCancellation()
-        guard !closed, let result = result as? [String: Any], let content = result["content"] as? String else {
+        let result = try await runScript(arguments, token: token)
+        guard let content = result?["content"] as? String else {
             throw Failure.message("The page changed before the browser could finish. Take a new snapshot.")
         }
-        if request.operation == .click, result["isError"] as? Bool != true {
+        if request.operation == .click, result?["isError"] as? Bool != true {
             try await Task.sleep(for: .milliseconds(120))
             try await waitForPage()
         }
-        return .init(content, isError: result["isError"] as? Bool ?? false)
+        return .init(content, isError: result?["isError"] as? Bool ?? false)
     }
 }
 
@@ -280,7 +297,12 @@ extension BrowserTab {
     func webView(
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        if response.canShowMIMEType { return .allow }
+        if response.canShowMIMEType {
+            if response.isForMainFrame {
+                navigationStatus = (response.response as? HTTPURLResponse)?.statusCode ?? 0
+            }
+            return .allow
+        }
         return response.isForMainFrame && control != .synth ? .download : .cancel
     }
 

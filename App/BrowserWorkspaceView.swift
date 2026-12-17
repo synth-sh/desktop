@@ -66,7 +66,6 @@ struct BrowserWorkspaceView: View {
                 }
                 if locked { BrowserCursor(point: tab.cursor) }
             }
-            .clipped()
     }
 
     private var controlBar: some View {
@@ -91,6 +90,7 @@ struct BrowserWorkspaceView: View {
         case .fill: "Synth is filling a field"
         case .click: "Synth is clicking"
         case .scroll: "Synth is scrolling"
+        case .network: "Synth is checking requests"
         case .snapshot: "Synth is reading"
         default: "Synth has control"
         }
@@ -158,11 +158,11 @@ private struct BrowserCursor: View {
         GeometryReader { geometry in
             let target = point ?? CGPoint(x: 0.5, y: 0.5)
             Image(systemName: "cursorarrow")
-                .font(.system(size: 23, weight: .bold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 2)
-                .background { Circle().fill(.tint).frame(width: 32, height: 32) }
-                .position(x: target.x * geometry.size.width + 6, y: target.y * geometry.size.height + 9)
+                .font(.system(size: 21, weight: .bold))
+                .foregroundStyle(.indigo)
+                .shadow(color: .white, radius: 1)
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .position(x: target.x * geometry.size.width + 6, y: target.y * geometry.size.height + 10)
                 .opacity(point == nil ? 0 : 1)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: point)
         }

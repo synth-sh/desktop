@@ -91,6 +91,11 @@ extension BrowserTab {
            let inspector = webView.perform(getter)?.takeUnretainedValue() as? NSObject,
            inspector.responds(to: show) {
             inspector.perform(show)
+            let detach = NSSelectorFromString("detach")
+            if inspector.responds(to: detach) {
+                // WebKit ignores detach until the inspector frontend has opened.
+                inspector.perform(detach, with: nil, afterDelay: 0.25)
+            }
         } else {
             let alert = NSAlert()
             alert.messageText = "Inspect in Safari"

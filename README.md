@@ -82,7 +82,15 @@ interrupt a browser action or enter private information. Synth cannot read or
 operate the tab again until you choose **Allow Synth**. Tell Synth when you
 are ready to continue.
 
-Use **Browser Options > Developer Tools** to inspect the page. The viewport
+Use **Browser Options > Developer Tools** to open Web Inspector in its own
+window. Ask Synth to check network requests with `browser_network`. It reads
+up to 40 recent resource timings for the current page. Synth observes fetch
+and XHR calls to supplement WebKit’s timing data with methods and statuses.
+The log omits query strings, fragments, headers and bodies. Paths can still
+contain sensitive information. Missing or cross-origin requests may have
+limited details.
+
+The viewport
 presets change the page dimensions without emulating a different device.
 Closing the tab clears its browsing data. To disable the browser and its
 tools, turn it off in **Settings > Browser** and restart Synth.
