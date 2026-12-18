@@ -34,6 +34,18 @@ are in flight.
 | `_synth/toggle_mcp` | `sessionId` and server name. Enables or disables a configured MCP server in the running session. |
 | `$/cancel_request` | Notification with `requestId`. Withdraws an individual request. Withdrawing a prompt request leaves the turn running. |
 
+When enabled, Desktop adds `browser: true` to `_meta.synth` during initialization.
+The engine routes `_synth/browser` requests to the client that started the turn
+and accepts replies only from that connection. When a turn uses a browser-capable
+connection, only that client can steer it. A browser-capable client must also wait
+for a turn started without browser access to finish before submitting a prompt.
+Each request contains `sessionId`, `operation` (navigate, snapshot, network, click, fill,
+scroll, or release), and `arguments`. Desktop returns `content` and `isError`.
+Manual takeover interrupts pending interactions and rejects subsequent requests
+until the user allows Synth again. The agent can use `browser_release` to hand
+the tab to the user. A new snapshot is required before clicking or filling
+after handoff.
+
 The desktop composer uses three prompt block types:
 
 - `{"type":"text","text":"…"}` contains Markdown, including `@path` and

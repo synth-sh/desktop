@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 20
     env:
       APP: DerivedData/Build/Products/Release/Synth.app
-      ZIG_VERSION: '0.16.0'
+      ZIG_VERSION: '0.17.1'
     steps:
       - uses: actions/checkout@v7
 

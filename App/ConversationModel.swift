@@ -7,6 +7,8 @@ import SynthProtocol
 @Observable
 final class ConversationModel {
     let notifications = ConversationNotifications()
+    let browserEnabled = UserDefaults.standard.object(forKey: BrowserPreference.enabled) as? Bool ?? true
+    var browserTabs: [String: BrowserTab] = [:]
     var settingsPage = SettingsPage.modelsAndMCP
     var engineSettingsPage = EngineSettingsPage.providers
     var customModelIDs = UserDefaults.standard.dictionary(forKey: "customModelIDs") as? [String: [String]] ?? [:] {
@@ -44,7 +46,6 @@ final class ConversationModel {
     var client: SynthClient?
     private var observingAttention: Task<Void, Never>?
     private var observing: Task<Void, Never>?
-
     private var submitting: Int { sessionID.flatMap { submissions[$0] } ?? 0 }
     private var stopRequested: Bool { sessionID.map(stopping.contains) ?? false }
     var anyBusy: Bool { submissions.values.contains { $0 > 0 } || activity.values.contains(where: \.busy) }
@@ -225,6 +226,7 @@ final class ConversationModel {
         connection = snapshot.connection
         (state, interactions) = (snapshot.session, snapshot.interactions)
         activity = snapshot.activity
+        releaseIdleBrowsers()
         updateWorkspaceCheckout()
         if let identifier, state?.status?.isBusy != true && submitting == 0 {
             stopping.remove(identifier)
@@ -233,6 +235,7 @@ final class ConversationModel {
 
     func shutdown() async {
         isShuttingDown = true
+        closeBrowsers()
         observingAttention?.cancel()
         observing?.cancel()
         await client?.disconnect()
@@ -249,8 +252,7 @@ extension ConversationModel {
         guard !isShuttingDown else { throw SynthClient.Failure.disconnected }
         return SynthClient(
             executable: executable,
-            directory: FileManager.default.homeDirectoryForCurrentUser,
-            environment: environment
+            directory: URL.homeDirectory, environment: environment, browser: browserHandler
         )
     }
 
@@ -300,9 +302,8 @@ extension ConversationModel {
                 if conversation.id == selected { self.error = error.localizedDescription }
             }
         }
-        if restored {
-            pendingMCPChanges.removeAll()
-        } else if error == nil {
+        if restored { pendingMCPChanges.removeAll() }
+        if !restored && error == nil {
             error = "Some conversations could not be reopened. Select a conversation to try again."
         }
     }
@@ -315,6 +316,7 @@ extension ConversationModel {
         } catch where state?.messages.isEmpty == true && state?.dropped == 0 && Self.isMissingSession(error) {
             let opened = try await obtainSession(nil, in: previous.folder, stored: nil, client: client)
             openedSessions.removeValue(forKey: previous.id)
+            browserTabs[opened.id] = browserTabs.removeValue(forKey: previous.id)
             drafts[opened.id] = drafts.removeValue(forKey: previous.id)
             failedDrafts[opened.id] = failedDrafts.removeValue(forKey: previous.id)
             return opened
