@@ -92,7 +92,8 @@ extension BrowserTab {
            inspector.responds(to: show) {
             inspector.perform(show)
             let detach = NSSelectorFromString("detach")
-            if inspector.responds(to: detach) {
+            if !webView.responds(to: NSSelectorFromString("_setInspectorAttachmentView:")),
+               inspector.responds(to: detach) {
                 // WebKit ignores detach until the inspector frontend has opened.
                 inspector.perform(detach, with: nil, afterDelay: 0.25)
             }

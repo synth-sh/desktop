@@ -51,6 +51,33 @@ enum BrowserPageScript {
         return details.join(" ").slice(0, 500);
     }
 
+    function viewportText() {
+        if (!document.body) return "";
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let text = "";
+        function append(node, start, end) {
+            range.setStart(node, start);
+            range.setEnd(node, end);
+            const bounds = range.getBoundingClientRect();
+            if (!bounds.width || !bounds.height || bounds.bottom <= 0 || bounds.top >= innerHeight ||
+                bounds.right <= 0 || bounds.left >= innerWidth) return;
+            if (end - start > 80 && (bounds.top < 0 || bounds.bottom > innerHeight)) {
+                const middle = Math.floor((start + end) / 2);
+                append(node, start, middle);
+                if (text.length <= 4200) append(node, middle, end);
+                return;
+            }
+            text += node.substringData(start, Math.min(end - start, 4201)) + " ";
+        }
+        for (let node; text.length <= 4200 && (node = walker.nextNode());) {
+            if (!node.data.trim() || node.parentElement.closest("script,style,noscript,[hidden],[aria-hidden=true]") ||
+                getComputedStyle(node.parentElement).visibility !== "visible") continue;
+            append(node, 0, node.length);
+        }
+        return normalize(text);
+    }
+
     function snapshot() {
         const controls = document.querySelectorAll(
             "a[href], button, input:not([type=hidden]), select, textarea, summary, [contenteditable=true], " +
@@ -69,12 +96,13 @@ enum BrowserPageScript {
             itemCharacters += item.length;
             if (items.length >= 60 || itemCharacters >= 4200) break;
         }
-        const text = document.body?.innerText?.trim() ?? "";
+        const text = viewportText();
         const page = "URL: " + location.href.slice(0, 1000) + "\nTitle: " + document.title.slice(0, 250);
         const position = "Viewport scroll: " + Math.round(scrollY) + " / " +
             Math.max(0, (document.scrollingElement?.scrollHeight ?? innerHeight) - innerHeight);
         const content = text.slice(0, 4200) + (text.length > 4200 ? "\n[Page text truncated]" : "");
-        const sections = [page, position, "Controls in viewport:\n" + items.join("\n"), "Page text:\n" + content];
+        const sections = [page, position, "Controls in viewport:\n" + items.join("\n"),
+            "Text in viewport:\n" + content];
         return ok(sections.join("\n\n"));
     }
 
@@ -110,11 +138,13 @@ enum BrowserPageScript {
             try { url = new URL(entry.name); } catch { continue; }
             if (url.protocol !== "http:" && url.protocol !== "https:") continue;
             const path = (url.origin + url.pathname).slice(0, 240);
-            const index = ["fetch", "xmlhttprequest"].includes(entry.initiatorType)
-                ? requests.findLastIndex(item => item.path === url.origin + url.pathname &&
-                    Math.abs(item.start - entry.startTime) < 50)
-                : -1;
-            const request = index < 0 ? null : requests.splice(index, 1)[0];
+            const candidates = requests.filter(item => item.kind === entry.initiatorType &&
+                item.path === url.origin + url.pathname && Math.abs(item.start - entry.startTime) < 50);
+            const distance = item => Math.abs(item.start - entry.startTime);
+            candidates.sort((a, b) => distance(a) - distance(b));
+            const [first, second] = candidates;
+            const request = second && distance(first) === distance(second) ? null : first;
+            if (request) requests.splice(requests.indexOf(request), 1);
             const mainStatus = entry.entryType === "navigation" ? navigationStatus : 0;
             const observed = request ? request.status || "failed/opaque" : "unknown";
             const status = entry.responseStatus || mainStatus || observed;

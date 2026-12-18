@@ -1,6 +1,16 @@
 import WebKit
 
 final class BrowserPageView: WKWebView {
+    private let inspectorAttachment = NSView(frame: .zero)
+
+    func configureInspector() {
+        let setter = NSSelectorFromString("_setInspectorAttachmentView:")
+        guard responds(to: setter) else { return }
+        // WebKit disables docking for hidden attachment views and keeps only a weak reference.
+        inspectorAttachment.isHidden = true
+        perform(setter, with: inspectorAttachment)
+    }
+
     var inputLocked = false {
         didSet { allowsBackForwardNavigationGestures = !inputLocked }
     }

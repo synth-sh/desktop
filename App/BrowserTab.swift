@@ -30,6 +30,7 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var error: String?
+    @ObservationIgnored private var pageObservers: [NSKeyValueObservation] = []
     @ObservationIgnored private var navigation: WKNavigation?
     private static let contentWorld = WKContentWorld.world(name: "Synth Browser")
     @ObservationIgnored private var closed = false
@@ -46,14 +47,15 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
            let version = Bundle(url: safari)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
             configuration.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
         }
-        return BrowserPageView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
+        let view = BrowserPageView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
+        view.configureInspector()
+        return view
     }
 
     override init() {
         webView = Self.makeWebView()
         super.init()
-        webView.navigationDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
+        observePage()
     }
 
     func clearData() {
@@ -61,8 +63,7 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
         webView.navigationDelegate = nil
         webView.stopLoading()
         webView = Self.makeWebView()
-        webView.navigationDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
+        observePage()
         navigation = nil
         isLoading = false
         error = nil
@@ -102,6 +103,7 @@ final class BrowserTab: NSObject, WKNavigationDelegate {
 
     func close() {
         closed = true
+        pageObservers.removeAll()
         generation = UUID()
         stop()
         webView.navigationDelegate = nil
@@ -272,6 +274,22 @@ extension BrowserTab {
         try Task.checkCancellation()
         if closed { throw Failure.message("The browser tab was closed.") }
         if let error { throw Failure.message(error) }
+    }
+
+    private func observePage() {
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        pageObservers = [
+            observe(\.url),
+            observe(\.canGoBack),
+            observe(\.canGoForward)
+        ]
+    }
+
+    private func observe<Value>(_ keyPath: KeyPath<BrowserPageView, Value>) -> NSKeyValueObservation {
+        webView.observe(keyPath) { [weak self] _, _ in
+            Task { @MainActor in self?.syncPage() }
+        }
     }
 
     private func syncPage() {
