@@ -7,7 +7,7 @@ bundled `synth acp` subprocess. See the [wire contract](docs/acp.md).
 ## Build and run
 
 The app supports Apple Silicon Macs running macOS 26 or later. Install and
-select Xcode 26 or later. The build also needs XcodeGen and Zig 0.16. On Apple
+select Xcode 26 or later. The build also needs XcodeGen and Zig 0.17.1. On Apple
 Silicon, `nix develop` provides Zig, XcodeGen, and SwiftLint.
 
 From the repository root:
@@ -70,11 +70,30 @@ separate. Conversation messages use the same Markdown styles as the composer.
 Select a linked file in a sent message to see the contents that went to the agent.
 
 Use **Show Workspace** in the toolbar to open Git Changes beside the
-conversation. Use **Add Tab** to open another Git Changes or Terminal tab.
+conversation. Use **Add Tab** to open a Git Changes, Terminal, or Browser tab.
 **Show Bottom Pane** opens a terminal below the top tabs. Both panes have
 their own tabs, and you can drag the divider between them to resize them.
 New terminals start in the current checkout or conversation directory.
 Hiding the workspace or the bottom pane keeps its terminals running.
+
+Each conversation has its own temporary WebKit browser. Synth locks the page
+while working and unlocks it when the turn ends. Choose **Take Control** to
+interrupt a browser action or enter private information. Synth cannot read or
+operate the tab again until you choose **Allow Synth**. Tell Synth when you
+are ready to continue.
+
+Use **Browser Options > Developer Tools** to open Web Inspector in its own
+window. Ask Synth to check network requests with `browser_network`. It reads
+up to 40 recent resource timings for the current page. Synth observes fetch
+and XHR calls to supplement WebKit’s timing data with methods and statuses.
+The log omits query strings, fragments, headers and bodies. Paths can still
+contain sensitive information. Missing or cross-origin requests may have
+limited details.
+
+The viewport
+presets change the page dimensions without emulating a different device.
+Closing the tab clears its browsing data. To disable the browser and its
+tools, turn it off in **Settings > Browser** and restart Synth.
 
 Choose **Synth > Settings > Appearance** to browse the bundled themes.
 Selecting a theme updates the conversation window immediately and saves your
